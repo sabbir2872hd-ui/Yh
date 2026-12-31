@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Hollow House — Three.js Animated Horror Video</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #050508; color: #fff; font-family: 'Courier New', Courier, monospace; }
+  #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* UI overlay */
+  #ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+  #ui > * { pointer-events: auto; }
+
+  #title-card {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle at center, #1a0a0a 0%, #050508 70%);
+    transition: opacity 1.2s ease;
+    z-index: 20;
+  }
+  #title-card.hidden { opacity: 0; pointer-events: none; }
+
+  h1 { font-size: clamp(2rem, 6vw, 4rem); letter-spacing: 0.6rem; text-transform: uppercase; color: #ff4d4d; text-shadow: 0 0 20px rgba(255,77,77,0.6), 0 0 40px rgba(255,77,77,0.3); margin-bottom: 1rem; }
+  .subtitle { font-size: 1.1rem; letter-spacing: 0.3rem; color: #aaa; text-shadow: 0 0 10px rgba(255,255,255,0.2); }
+
+  #chapter {
+    position: absolute; top: 30px; left: 40px; font-size: 1rem; letter-spacing: 0.2rem; color: #ff4d4d; text-shadow: 0 0 10px rgba(255,77,77,0.5); opacity: 0; transition: opacity 0.6s ease; z-index: 20;
+    border-left: 3px solid #ff4d4d; padding-left: 10px;
+  }
+  #chapter.visible { opacity: 1; }
+
+  #subtitles {
+    position: absolute; bottom: 14vh; left: 50%; transform: translateX(-50%); text-align: center; max-width: 70vw; font-size: 1.25rem; color: #e0e0e0; text-shadow: 0 0 12px rgba(0,0,0,0.9); opacity: 0; transition: opacity 0.5s ease; z-index: 20; line-height: 1.5;
+  }
+  #subtitles.visible { opacity: 1; }
+
+  #controls {
+    position: absolute; bottom: 30px; right: 30px; display: flex; gap: 10px; z-index: 20;
+  }
+  button {
+    background: rgba(20, 20, 25, 0.85); border: 1px solid #444; color: #eee; padding: 10px 16px; font-family: inherit; font-size: 0.85rem; cursor: pointer; border-radius: 4px; backdrop-filter: blur(4px);
+  }
+  button:hover { border-color: #ff4d4d; color: #ff4d4d; box-shadow: 0 0 15px rgba(255,77,77,0.3); }
+  button.recording { background: #400; border-color: #ff4d4d; color: #ff4d4d; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+  #status { position: absolute; bottom: 30px; left: 30px; font-size: 0.75rem; color: #666; z-index: 20; }
+
+  #glitch-overlay {
+    position: absolute; inset: 0; z-index: 15; pointer-events: none; opacity: 0; transition: opacity 0.2s ease;
+    background: repeating-linear-gradient(0deg, transparent 0, transparent 2px, rgba(255,0,0,0.15) 2px, rgba(255,0,0,0.15) 4px);
+  }
+  #glitch-overlay.active { opacity: 1; }
+
+  .flicker { animation: flicker 0.15s infinite alternate; }
+  @keyframes flicker { 0%{opacity:0.9} 100%{opacity:1} }
+
+  #scrub { position: absolute; bottom: 80px; left: 0; width: 100%; height: 6px; background: rgba(40,40,45,0.9); z-index: 20; cursor: pointer; opacity: 0; transition: opacity 0.4s ease; }
+  #scrub.visible { opacity: 1; }
+  #scrub-bar { height: 100%; width: 0%; background: #ff4d4d; box-shadow: 0 0 10px rgba(255,77,77,0.6); }
+  #scrub-handle { position: absolute; top: -6px; left: 0; width: 18px; height: 18px; background: #ff4d4d; border-radius: 50%; box-shadow: 0 0 10px rgba(255,77,77,0.8); transform: translateX(-50%); }
+</style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+
+<div id="ui">
+  <div id="title-card">
+    <h1>The Hollow House</h1>
+    <div class="subtitle">An Animated Three.js Horror Story</div>
+    <div style="margin-top:1.5rem; font-size:0.9rem; color:#888; text-shadow:0 0 8px rgba(0,0,0,0.8)">Click to begin &nbsp;•&nbsp; Use controls to record video export</div>
+  </div>
+
+  <div id="chapter" class="hidden">PROLOGUE</div>
+  <div id="subtitles" class="hidden">...</div>
+
+  <div id="controls">
+    <button id="btn-record">Record Video</button>
+    <button id="btn-skip">Skip Intro</button>
+  </div>
+  <div id="status">Ready</div>
+  <div id="scrub"><div id="scrub-bar"></div><div id="scrub-handle"></div></div>
+  <div id="glitch-overlay"></div>
+</div>
+
+<!-- Three.js from CDN -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { FilmPass } from 'three/addons/postprocessing/FilmPass.js';
+
+// ============ CONFIG ============
+const ASPECT = 16 / 9;
+const WIDTH = 1280;
+const HEIGHT = Math.round(WIDTH / ASPECT);
+const TOTAL_DURATION = 240; // seconds (4 minutes)
+const CHAPTERS = [
+  { name: 'PROLOGUE', start: 0,   end: 30,  subtitle: 'The house has been abandoned for decades...' },
+  { name: 'CHAPTER 1', start: 30, end: 75,  subtitle: 'The front door creaks open on its own.' },
+  { name: 'CHAPTER 2', start: 75, end: 120, subtitle: 'Something moves in the hallway shadows.' },
+  { name: 'CHAPTER 3', start: 120, end: 165, subtitle: 'The basement is colder than it should be.' },
+  { name: 'CHAPTER 4', start: 165, end: 210, subtitle: 'The reflection does not match your movement.' },
+  { name: 'FINALE', start: 210, end: 240, subtitle: 'It was never the house that was haunted.' },
+];
+
+// ============ GLOBALS ============
+let scene, camera, renderer, composer, bloomPass, filmPass;
+let clock = new THREE.Clock();
+let time = 0;
+let started = false;
+let introDone = false;
+let recording = false;
+let mediaRecorder = null;
+let recordedChunks = [];
+let currentChapterIndex = -1;
+
+const group = new THREE.Group(); // all world objects
+const lightGroup = new THREE.Group();
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+// ============ INIT ============
+function init() {
+  const container = document.getElementById('canvas-container');
+
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x050508);
+  scene.fog = new THREE.FogExp2(0x050508, 0.015);
+
+  camera = new THREE.PerspectiveCamera(55, ASPECT, 0.1, 200);
+  camera.position.set(0, 1.6, 3);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setSize(WIDTH, HEIGHT);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ReinhardToneMapping;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  container.appendChild(renderer.domElement);
+
+  // Post-processing
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+
+  const bloomStrength = 1.2, bloomRadius = 0.4, bloomThreshold = 0.1;
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(WIDTH, HEIGHT), bloomStrength, bloomRadius, bloomThreshold);
+  composer.addPass(bloomPass);
+
+  filmPass = new FilmPass(0.35, 0.025, 648, false);
+  composer.addPass(filmPass);
+
+  // ===== LIGHTING =====
+  const ambient = new THREE.AmbientLight(0x404040, 0.15);
+  scene.add(ambient);
+
+  const moon = new THREE.DirectionalLight(0x6070ff, 0.6);
+  moon.position.set(-10, 15, -10);
+  moon.castShadow = true;
+  moon.shadow.mapSize.width = 2048;
+  moon.shadow.mapSize.height = 2048;
+  moon.shadow.camera.near = 0.5;
+  moon.shadow.camera.far = 50;
+  moon.shadow.camera.left = -20;
+  moon.shadow.camera.right = 20;
+  moon.shadow.camera.top = 20;
+  moon.shadow.camera.bottom = -20;
+  scene.add(moon);
+
+  // Flickering practical lights (horror atmosphere)
+  const practicalLights = [];
+  const lightColors = [0xffaa00, 0xff4444, 0xffffff, 0x88aaee];
+  for (let i = 0; i < 6; i++) {
+    const l = new THREE.PointLight(lightColors[i % lightColors.length], 0, 12);
+    l.castShadow = true;
+    l.shadow.mapSize.width = 512;
+    l.shadow.mapSize.height = 512;
+    l.shadow.camera.near = 0.1;
+    l.shadow.camera.far = 12;
+    scene.add(l);
+    practicalLights.push(l);
+    lightGroup.add(l);
+  }
+  scene.add(lightGroup);
+
+  // ===== WORLD: THE HOUSE =====
+  buildHouse();
+  buildInterior();
+  buildProps();
+
+  // ===== CAMERA PATH (story) =====
+  // Defined as arrays of {t, pos, look, fov?}
+  // We'll keyframe per chapter in update()
+
+  // ===== UI =====
+  const titleCard = document.getElementById('title-card');
+  const btnSkip = document.getElementById('btn-skip');
+  const btnRecord = document.getElementById('btn-record');
+  const status = document.getElementById('status');
+  const scrubBar = document.getElementById('scrub-bar');
+  const scrubHandle = document.getElementById('scrub-handle');
+  const scrub = document.getElementById('scrub');
+
+  titleCard.addEventListener('click', () => {
+    titleCard.classList.add('hidden');
+    started = true;
+    ensureAudio();
+    status.textContent = 'Story playing...';
+  });
+  btnSkip.addEventListener('click', () => {
+    titleCard.classList.add('hidden');
+    started = true;
+    time = CHAPTERS[1].start - 0.5;
+    introDone = true;
+    ensureAudio();
+    status.textContent = 'Story playing...';
+  });
+
+  btnRecord.addEventListener('click', async () => {
+    if (recording) {
+      stopRecording();
+      return;
+    }
+    await startRecording();
+  });
+
+  // Scrub seeking
+  let isDragging = false;
+  scrub.addEventListener('mousedown', (e) => { isDragging = true; });
+  window.addEventListener('mousemove', (e) => {
+    if (!isDragging) return;
+    const rect = scrub.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    time = pct * TOTAL_DURATION;
+    updateScrubUI();
+  });
+  window.addEventListener('mouseup', () => { isDragging = false; });
+
+  // ===== START LOOP =====
+  animate();
+}
+
+function ensureAudio() {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+// ============ WORLD BUILDING (procedural, no external assets) ============
+
+const MAT = {
+  wall: new THREE.MeshStandardMaterial({ color: 0x1a181e, roughness: 0.8, metalness: 0.1 }),
+  wallDark: new THREE.MeshStandardMaterial({ color: 0x0f0d12, roughness: 0.9, metalness: 0.05 }),
+  floor: new THREE.MeshStandardMaterial({ color: 0x141016, roughness: 0.7, metalness: 0.1 }),
+  wood: new THREE.MeshStandardMaterial({ color: 0x3d2b1f, roughness: 0.9, metalness: 0.05 }),
+  woodDark: new THREE.MeshStandardMaterial({ color: 0x251a12, roughness: 0.95, metalness: 0.02 }),
+  concrete: new THREE.MeshStandardMaterial({ color: 0x22222a, roughness: 1, metalness: 0.1 }),
+  glass: new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0, roughness: 0.05, transparent: true, opacity: 0.55 }),
+  mirror: new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.02 }),
+  blood: new THREE.MeshStandardMaterial({ color: 0x550000, roughness: 0.4, metalness: 0.0 }),
+  glow: new THREE.MeshBasicMaterial({ color: 0xff4444 }),
+};
+
+function add(obj, castShadow = true, receiveShadow = true) {
+  if (castShadow) obj.castShadow = true;
+  if (receiveShadow) obj.receiveShadow = true;
+  group.add(obj);
+  return obj;
+}
+
+function box(w, h, d, mat, x=0,y=0,z=0, rx=0,ry=0,rz=0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x,y,z); m.rotation.set(rx,ry,rz);
+  add(m);
+  return m;
+}
+
+function cyl(r, h, mat, x=0,y=0,z=0, rx=0,ry=0,rz=0) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 24), mat);
+  m.position.set(x,y,z); m.rotation.set(rx,ry,rz);
+  add(m);
+  return m;
+}
+
+function buildHouse() {
+  // Exterior shell (a large dark house)
+  // Foundation
+  box(22, 1, 22, MAT.concrete, 0, -0.5, 0);
+  // Main volume
+  box(20, 10, 16, MAT.wallDark, 0, 5, 0);
+  // Roof
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(14, 6, 4), MAT.woodDark);
+  roof.position.set(0, 12, 0);
+  roof.rotation.y = Math.PI / 4;
+  roof.castShadow = true; roof.receiveShadow = true;
+  group.add(roof);
+  // Chimney
+  box(2, 4, 2, MAT.wallDark, 6, 10, 5);
+  // Porch
+  box(8, 0.4, 6, MAT.wood, 0, 0.2, 8);
+  box(8, 1.2, 0.4, MAT.wood, 0, 1.0, 5);
+  box(8, 1.2, 0.4, MAT.wood, 0, 1.0, 11);
+  // Door
+  const door = box(2.2, 4.2, 0.4, MAT.woodDark, 0, 2.1, 8.21);
+  door.castShadow = true;
+  // Windows (exterior)
+  const winGeo = new THREE.PlaneGeometry(1.6, 1.6);
+  const winMat = new THREE.MeshStandardMaterial({ color: 0x2a3a5a, emissive: 0x112233, emissiveIntensity: 0.6 });
+  for (const [x,z] of [[-6,6],[-6,-6],[6,6],[6,-6],[-9,0],[9,0],[0,-9]]) {
+    const w = new THREE.Mesh(winGeo, winMat);
+    w.position.set(x, 3, z + (Math.abs(z)===6 ? 8.01 : 0));
+    if (Math.abs(x)===9) w.rotation.y = Math.PI/2;
+    else if (z===-9) w.rotation.y = Math.PI/2;
+    w.castShadow = true; w.receiveShadow = true;
+    group.add(w);
+  }
+  // Ground
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), MAT.concrete);
+  ground.rotation.x = -Math.PI/2;
+  ground.position.y = -1;
+  ground.receiveShadow = true;
+  group.add(ground);
+  // Dead trees
+  for (let i=0;i<8;i++) {
+    const a = (i/8)*Math.PI*2;
+    const r = 14 + Math.sin(i)*3;
+    const tx = Math.cos(a)*r, tz = Math.sin(a)*r;
+    const trunk = cyl(0.25, 5, MAT.woodDark, tx, 1.5, tz);
+    const top = new THREE.Mesh(new ConeGeometry(0.6, 2, 4), MAT.wallDark);
+    top.position.set(tx, 5, tz);
+    top.castShadow = true; top.receiveShadow = true;
+    group.add(top);
+  }
+}
+
+function buildInterior() {
+  // We build interior rooms that the camera enters through the door
+  const doorZ = 8;
+  // Foyer
+  box(10, 5, 12, MAT.wall, 0, 2.5, 14);     // back wall
+  box(1, 5, 12, MAT.wall, -5, 2.5, 14);    // left wall
+  box(1, 5, 12, MAT.wall, 5, 2.5, 14);     // right wall
+  box(10, 5, 1, MAT.wall, 0, 2.5, 8);      // front wall (has door hole approximated)
+  box(10, 0.4, 12, MAT.floor, 0, 0.2, 14); // floor
+  box(10, 5, 1, MAT.wall, 0, 5.2, 14);     // ceiling
+
+  // Hallway extending deeper
+  box(3, 4, 20, MAT.wallDark, 0, 2, 26);    // left hallway wall
+  box(3, 4, 20, MAT.wallDark, 0, 2, 46);    // right hallway wall
+  box(6, 4, 1, MAT.wallDark, 0, 2, 46);     // far hall wall
+  box(6, 0.3, 20, MAT.floorDark, 0, 0.15, 36); // hall floor
+
+  // Basement entrance area
+  box(6, 4, 6, MAT.concrete, 0, 0.5, 46);
+  const stair = new THREE.Group();
+  for (let s=0;s<6;s++) {
+    box(5, 0.3, 1, MAT.wood, 0, 0.3*s, 43 + s);
+  }
+  group.add(stair);
+
+  // Mirror room (side room)
+  box(7, 4, 7, MAT.wall, 9, 2, 20);
+  box(0.2, 4, 7, MAT.wall, 5.5, 2, 20);
+  box(0.2, 4, 7, MAT.wall, 12.5, 2, 20);
+  box(7, 4, 0.2, MAT.wall, 9, 2, 16.6);
+  const mirror = new THREE.Mesh(new THREE.PlaneGeometry(4, 3), MAT.mirror);
+  mirror.position.set(9, 2.5, 16.61);
+  mirror.castShadow = true; mirror.receiveShadow = true;
+  group.add(mirror);
+  window.mirrorMesh = mirror;
+}
+
+function buildProps() {
+  // Foyer furniture
+  const table = new THREE.Group();
+  box(1.6, 0.5, 1, MAT.wood, 0, 0.7, 14);            // tabletop
+  box(0.25, 0.7, 0.25, MAT.wood, -0.7, 0.35, 14);   // leg
+  box(0.25, 0.7, 0.25, MAT.wood, 0.7, 0.35, 14);    // leg
+  box(0.25, 0.7, 0.25, MAT.wood, -0.7, 0.35, 13);   // leg
+  box(0.25, 0.7, 0.25, MAT.wood, 0.7, 0.35, 13);    // leg
+  group.add(table);
+
+  // Rocking chair
+  const chair = new THREE.Group();
+  box(0.7, 1, 0.7, MAT.woodDark, -1.5, 0.7, 13.5);
+  box(1.2, 0.1, 0.6, MAT.woodDark, -1.5, 1.45, 13.5);
+  box(0.1, 0.8, 0.6, MAT.woodDark, -1.5, 1.1, 13.5);
+  box(0.9, 0.15, 1.1, MAT.woodDark, -1.5, 0.15, 13.5);
+  group.add(chair);
+
+  // Basement props
+  const crate = box(1.2, 1, 1.2, MAT.wood, 1, 0.5, 45);
+  const barrel = cyl(0.5, 1.2, MAT.woodDark, -1, 0.6, 45);
+
+  // Doll (creepy) - sits in chair
+  const doll = new THREE.Group();
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 16), new THREE.MeshStandardMaterial({color:0xffe0bd}));
+  head.position.y = 0.95;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.3, 0.14), new THREE.MeshStandardMaterial({color:0x442211}));
+  body.position.y = 0.75;
+  doll.add(head); doll.add(body);
+  doll.position.set(-1.5, 0.7, 13.6);
+  group.add(doll);
+  window.dollMesh = doll;
+
+  // Blood splatter on wall
+  const splat = new THREE.Mesh(new THREE.CircleGeometry(0.6, 20), MAT.blood);
+  splat.position.set(0.5, 2.5, 13.99);
+  splat.rotation.x = -Math.PI/2 + 0.3;
+  group.add(splat);
+}
+
+// ============ AUDIO (procedural horror soundscape) ============
+function playTone(freq, type, duration, vol=0.05, startTime=0) {
+  if (audioCtx.state === 'suspended') return;
+  const t = audioCtx.currentTime + startTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  gain.gain.setValueAtTime(vol, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+  osc.connect(gain); gain.connect(audioCtx.destination);
+  osc.start(t); osc.stop(t + duration);
+}
+
+function playNoise(duration, vol=0.03, startTime=0, lowpass=true) {
+  if (audioCtx.state === 'suspended') return;
+  const t = audioCtx.currentTime + startTime;
+  const bufferSize = audioCtx.sampleRate * duration;
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i=0;i<bufferSize;i++) data[i] = Math.random()*2-1;
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buffer;
+  if (lowpass) {
+    const lpf = audioCtx.createBiquadFilter();
+    lpf.type = 'lowpass'; lpf.frequency.value = 400;
+    noise.connect(lpf); lpf.connect(audioCtx.destination);
+  } else noise.connect(audioCtx.destination);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t+duration);
+  if (lowpass) lpf.connect(g); else noise.connect(g);
+  noise.start(t); noise.stop(t+duration);
+}
+
+function ambientDrone() {
+  // low rumble loop
+  if (audioCtx.state === 'suspended') return;
+  playTone(55, 'sawtooth', 6, 0.015);
+  setTimeout(ambientDrone, 6000);
+}
+ambientDrone();
+
+function creak() { playTone(110, 'sawtooth', 1.2, 0.04); playTone(80, 'square', 1.2, 0.03, 0.2); }
+function footsteps() { playTone(200, 'square', 0.15, 0.02); setTimeout(()=>playTone(180,'square',0.15,0.02), 350); }
+function whisper() { playNoise(2.5, 0.02, 0, true); playTone(880, 'sine', 1.5, 0.015, 0.5); }
+function sting() { playTone(150, 'sawtooth', 2, 0.08); playTone(200, 'sawtooth', 2, 0.06, 0.1); playNoise(1, 0.05); }
+function heartbeat() {
+  playTone(60, 'sine', 0.2, 0.06);
+  setTimeout(()=>playTone(50,'sine',0.2,0.05), 400);
+}
+
+// ============ ANIMATION / STORY ============
+const state = {
+  doorOpen: 0,      // 0 closed -> 1 open
+  lightFlicker: 0,
+  shadowMove: 0,
+  mirrorOffset: 0,
+  dollHeadRot: 0,
+  fogDensity: 0.015,
+  vignette: 1,
+};
+
+function getChapter(t) {
+  for (let i=0;i<CHAPTERS.length;i++) if (t >= CHAPTERS[i].start && t < CHAPTERS[i].end) return i;
+  return CHAPTERS.length - 1;
+}
+
+function setChapter(idx) {
+  if (idx === currentChapterIndex) return;
+  currentChapterIndex = idx;
+  const el = document.getElementById('chapter');
+  el.textContent = CHAPTERS[idx].name;
+  el.classList.add('visible');
+  void el.offsetHeight;
+  // subtitles
+  const sub = document.getElementById('subtitles');
+  sub.textContent = CHAPTERS[idx].subtitle;
+  sub.classList.add('visible');
+  setTimeout(()=>{ sub.classList.remove('visible'); }, 4000);
+  setTimeout(()=>{ el.classList.remove('visible'); }, 4000);
+}
+
+function updateScrubUI() {
+  const pct = time / TOTAL_DURATION;
+  document.getElementById('scrub-bar').style.width = (pct*100) + '%';
+  document.getElementById('scrub-handle').style.left = (pct*100) + '%';
+}
+
+function ease(t){ return t<0.5 ? 2*t*t : -1+(4-2*t)*t; }
+
+function updateStory(dt) {
+  const t = time;
+  const ch = getChapter(t);
+  setChapter(ch);
+
+  // Camera story path
+  let pos = new THREE.Vector3(0, 1.6, 3);
+  let look = new THREE.Vector3(0, 1.6, 0);
+  let fov = 55;
+
+  const c = CHAPTERS[ch];
+  const local = (t - c.start) / (c.end - c.start);
+  const s = ease(local);
+
+  switch (ch) {
+    case 0: // Prologue - approach house from distance
+      pos.set(0, 2, 14 - s*9);
+      look.set(0, 2.5, 0);
+      fov = 50;
+      break;
+    case 1: // Chapter 1 - approach porch/door
+      pos.set(0, 1.7, 5 - s*3);
+      look.set(0, 1.8, 8);
+      fov = 55;
+      // door creaks open at end
+      state.doorOpen = Math.min(1, local*1.5);
+      if (local > 0.85 && local < 0.87) { creak(); }
+      break;
+    case 2: // Chapter 2 - foyer, flickering lights, shadows
+      pos.set(Math.sin(s*Math.PI)*1.2, 1.6, 8 + s*2);
+      look.set(Math.sin(s*Math.PI)*1.2, 1.6, 12);
+      fov = 60;
+      state.lightFlicker = local;
+      if (Math.floor(local*20)%2===0 && local>0.1 && local<0.12) sting();
+      // shadow moves across wall
+      state.shadowMove = local;
+      if (local > 0.5 && local < 0.52) footsteps();
+      break;
+    case 3: // Chapter 3 - hallway / basement dark
+      pos.set(0, 1.5, 26 + s*6);
+      look.set(0, 1.5, 34);
+      fov = 70;
+      state.fogDensity = 0.015 + local*0.06;
+      if (local > 0.3 && local < 0.32) footsteps();
+      if (local > 0.7 && local < 0.72) whisper();
+      state.vignette = 1 + local*0.5;
+      break;
+    case 4: // Chapter 4 - mirror room
+      pos.set(9, 1.7, 17 - s*2);
+      look.set(9, 2, 16.7);
+      fov = 65;
+      state.mirrorOffset = Math.sin(local*Math.PI*4)*0.3;
+      // doll head turns slowly
+      state.dollHeadRot = local * 1.2;
+      if (local > 0.5 && local < 0.52) sting();
+      break;
+    case 5: // Finale - attic/blackout
+      pos.set(0, 4, 12);
+      look.set(0, 3, 10);
+      fov = 45 + local*20;
+      state.fogDensity = 0.1;
+      state.vignette = 1 + local*2;
+      if (local > 0.1 && local < 0.12) sting();
+      if (local > 0.6 && local < 0.62) heartbeat();
+      break;
+  }
+
+  camera.position.copy(pos);
+  camera.lookAt(look);
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+
+  // Apply states to objects
+  applyStates();
+
+  // Fog
+  scene.fog.density = state.fogDensity;
+  scene.fog.color.setHex(0x050508);
+
+  // Post-process intensity
+  if (filmPass) filmPass.uniforms['sCount'].value = 0.4 + state.lightFlicker*0.6;
+
+  updateScrubUI();
+}
+
+function applyStates() {
+  // Door open (rotate door around left hinge approx at x=-1.1)
+  const door = group.children.find(o => o.geometry && o.geometry.parameters && o.geometry.parameters.width===2.2 && o.geometry.parameters.height===4.2);
+  if (door) {
+    // door is at x=0, hinge left; rotate about y by -state.doorOpen*PI/2 then shift
+    door.rotation.y = -state.doorOpen * (Math.PI/2);
+    door.position.x = -state.doorOpen * 0.9;
+    door.position.z = 8.21 + state.doorOpen * 0.4;
+  }
+
+  // Flicker practical lights
+  const now = performance.now() * 0.001;
+  lightGroup.children.forEach((l, i) => {
+    const base = state.lightFlicker > 0 ? 0.5 : 0;
+    let flick = base;
+    if (state.lightFlicker > 0) {
+      flick = (Math.sin(now * (10 + i*3)) * 0.5 + 0.5) * 0.7 + 0.3;
+    }
+    l.intensity = flick * 2.5;
+    // bulb geometry glow
+  });
+
+  // Mirror reflection distortion
+  if (window.mirrorMesh) {
+    window.mirrorMesh.material.emissive = new THREE.Color(0x110000);
+    window.mirrorMesh.material.emissiveIntensity = state.mirrorOffset * 2;
+  }
+
+  // Doll head rotation
+  if (window.dollMesh && window.dollMesh.children[0]) {
+    window.dollMesh.children[0].rotation.y = state.dollHeadRot;
+    window.dollMesh.rotation.y = state.dollHeadRot * 0.5;
+  }
+
+  // Vignette via a fullscreen-ish darkening handled in post or camera fov; simple approach:
+  // adjust bloom
+  if (bloomPass) bloomPass.strength = 1.2 + state.vignette*0.3;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (!started) { renderer.render(scene, camera); return; }
+  const dt = clock.getDelta();
+  time += dt;
+  if (time >= TOTAL_DURATION) time = TOTAL_DURATION;
+  updateStory(dt);
+  composer.render();
+}
+
+// ============ VIDEO RECORDING ============
+async function startRecording() {
+  const stream = renderer.domElement.captureStream(30); // 30 fps
+  try {
+    mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm; codecs=vp9' });
+  } catch (e) {
+    mediaRecorder = new MediaRecorder(stream);
+  }
+  recordedChunks = [];
+  mediaRecorder.ondataavailable = e => { if (e.data.size) recordedChunks.push(e.data); };
+  mediaRecorder.onstop = () => {
+    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'horror-story.webm'; a.click();
+    status.textContent = 'Export saved.';
+    recording = false;
+    document.getElementById('btn-record').classList.remove('recording');
+    document.getElementById('btn-record').textContent = 'Record Video';
+  };
+  mediaRecorder.start(1000); // collect every 1s
+  recording = true;
+  document.getElementById('btn-record').classList.add('recording');
+  document.getElementById('btn-record').textContent = 'Stop Recording';
+  status.textContent = 'Recording...';
+}
+
+function stopRecording() {
+  if (mediaRecorder && recording) mediaRecorder.stop();
+  recording = false;
+  document.getElementById('btn-record').classList.remove('recording');
+  document.getElementById('btn-record').textContent = 'Record Video';
+  status.textContent = 'Recording stopped.';
+}
+
+// handle window resize (keep fixed output res for video)
+window.addEventListener('resize', () => {
+  // keep fixed size for consistent video; just match container visually via CSS
+});
+
+init();
+</script>
+</body>
+</html>
