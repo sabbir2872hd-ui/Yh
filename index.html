@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Whispers in the Hollow — A Three.js Horror Story</title>
+<style>
+  html,body{margin:0;padding:0;overflow:hidden;background:#000;font-family:Georgia,serif;}
+  #canvas{position:fixed;inset:0;}
+  #hud{position:fixed;inset:0;pointer-events:none;}
+  #title{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:#e8e0d0;text-align:center;opacity:0;transition:opacity 2s;text-shadow:0 0 20px #000;}
+  #title h1{font-size:4vw;letter-spacing:6px;margin:0;}
+  #title p{font-size:1.4vw;opacity:.7;margin-top:12px;}
+  #subtitle{position:absolute;bottom:12%;left:50%;transform:translateX(-50%);color:#dcd6c8;font-size:1.6vw;text-align:center;max-width:70%;opacity:0;transition:opacity .6s;text-shadow:0 0 12px #000,0 0 4px #000;}
+  #progress{position:absolute;bottom:0;left:0;height:3px;background:#8b0000;width:0%;}
+  #skip{position:absolute;bottom:20px;right:20px;color:#666;font-size:12px;pointer-events:auto;cursor:pointer;}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="hud">
+  <div id="title"><h1>WHISPERS IN THE HOLLOW</h1><p>A Three.js Horror Story</p></div>
+  <div id="subtitle"></div>
+  <div id="progress"></div>
+  <div id="skip">Click to start / skip</div>
+</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const canvas = document.getElementById('canvas');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x05060a, 0.035);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.1, 200);
+camera.position.set(0,1.6,8);
+
+window.addEventListener('resize',()=>{
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth,window.innerHeight);
+});
+
+// Lighting
+const moon = new THREE.DirectionalLight(0x9ab0d0, 0.6);
+moon.position.set(-5,10,-8);
+moon.castShadow = true;
+moon.shadow.mapSize.set(1024,1024);
+scene.add(moon);
+const ambient = new THREE.AmbientLight(0x1a1f2e, 0.25);
+scene.add(ambient);
+const flicker = new THREE.PointLight(0xffaa66, 0, 12);
+flicker.position.set(0,2.5,0);
+scene.add(flicker);
+
+// Ground
+const groundGeo = new THREE.PlaneGeometry(80,80,40,40);
+const groundMat = new THREE.MeshStandardMaterial({color:0x0a0f0a,roughness:1});
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI/2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// Trees
+function makeTree(x,z){
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15,0.25,2.5,8), new THREE.MeshStandardMaterial({color:0x1a1208}));
+  trunk.position.y=1.25; trunk.castShadow=true; g.add(trunk);
+  const leaves = new THREE.Mesh(new THREE.ConeGeometry(1.6,4,8), new THREE.MeshStandardMaterial({color:0x05100a}));
+  leaves.position.y=4.5; leaves.castShadow=true; g.add(leaves);
+  g.position.set(x,0,z);
+  return g;
+}
+for(let i=0;i<60;i++){
+  const a = Math.random()*Math.PI*2;
+  const r = 12 + Math.random()*25;
+  scene.add(makeTree(Math.cos(a)*r, Math.sin(a)*r));
+}
+
+// House
+const house = new THREE.Group();
+const walls = new THREE.Mesh(new THREE.BoxGeometry(6,3.5,5), new THREE.MeshStandardMaterial({color:0x2a2018}));
+walls.position.y=1.75; walls.castShadow=true; house.add(walls);
+const roof = new THREE.Mesh(new THREE.ConeGeometry(4.5,2,4), new THREE.MeshStandardMaterial({color:0x1a1008}));
+roof.position.y=4.5; roof.rotation.y=Math.PI/4; roof.castShadow=true; house.add(roof);
+const door = new THREE.Mesh(new THREE.PlaneGeometry(1.2,2.2), new THREE.MeshStandardMaterial({color:0x0a0604}));
+door.position.set(0,1.1,2.51); house.add(door);
+house.position.set(0,0,-18);
+scene.add(house);
+
+// Doll
+const doll = new THREE.Group();
+const head = new THREE.Mesh(new THREE.SphereGeometry(0.25,16,16), new THREE.MeshStandardMaterial({color:0xe8d8c0}));
+head.position.y=1.2; doll.add(head);
+const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18,0.22,0.7,12), new THREE.MeshStandardMaterial({color:0x3a1010}));
+body.position.y=0.65; doll.add(body);
+doll.position.set(0,0,-16);
+doll.visible=false;
+scene.add(doll);
+
+// Particles (dust)
+const pCount=800;
+const pGeo=new THREE.BufferGeometry();
+const pPos=new Float32Array(pCount*3);
+for(let i=0;i<pCount;i++){pPos[i*3]=(Math.random()-0.5)*40; pPos[i*3+1]=Math.random()*8; pPos[i*3+2]=(Math.random()-0.5)*40;}
+pGeo.setAttribute('position',new THREE.BufferAttribute(pPos,3));
+const particles=new THREE.Points(pGeo,new THREE.PointsMaterial({color:0x8899aa,size:0.05,transparent:true,opacity:0.5}));
+scene.add(particles);
+
+// Audio
+let audioCtx=null, masterGain=null;
+function initAudio(){
+  audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  masterGain=audioCtx.createGain(); masterGain.gain.value=0.6; masterGain.connect(audioCtx.destination);
+  // wind noise
+  const bufSize=2*audioCtx.sampleRate;
+  const buf=audioCtx.createBuffer(1,bufSize,audioCtx.sampleRate);
+  const data=buf.getChannelData(0);
+  for(let i=0;i<bufSize;i++) data[i]=(Math.random()*2-1)*0.3;
+  const src=audioCtx.createBufferSource(); src.buffer=buf; src.loop=true;
+  const filt=audioCtx.createBiquadFilter(); filt.type='lowpass'; filt.frequency.value=400;
+  src.connect(filt); filt.connect(masterGain); src.start();
+  window._windSrc=src;
+}
+function playTone(freq,dur,type='sine',vol=0.3){
+  if(!audioCtx) return;
+  const o=audioCtx.createOscillator(); const g=audioCtx.createGain();
+  o.type=type; o.frequency.value=freq;
+  g.gain.setValueAtTime(vol,audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001,audioCtx.currentTime+dur);
+  o.connect(g); g.connect(masterGain); o.start(); o.stop(audioCtx.currentTime+dur);
+}
+function heartbeat(){
+  playTone(60,0.15,'sine',0.5);
+  setTimeout(()=>playTone(55,0.12,'sine',0.4),180);
+}
+
+// Timeline
+const TOTAL=230; // seconds
+let t=0, started=false, last=performance.now();
+const titleEl=document.getElementById('title');
+const subEl=document.getElementById('subtitle');
+const prog=document.getElementById('progress');
+const skipBtn=document.getElementById('skip');
+
+function setSub(text){ subEl.style.opacity=text?'1':'0'; subEl.textContent=text||''; }
+function setTitle(show){ titleEl.style.opacity=show?'1':'0'; }
+
+const scenes=[
+  {at:0, dur:8, sub:'', title:true},
+  {at:8, dur:22, sub:'The Hollow has been silent for years. They say the forest remembers.', title:false},
+  {at:30, dur:25, sub:'You should not have come back.', title:false},
+  {at:55, dur:20, sub:'The house still stands. Waiting.', title:false},
+  {at:75, dur:25, sub:'Something inside is awake.', title:false},
+  {at:100, dur:25, sub:'Do you hear it breathing?', title:false},
+  {at:125, dur:20, sub:'Run.', title:false},
+  {at:145, dur:30, sub:'It is behind you.', title:false},
+  {at:175, dur:25, sub:'The door is open. Do not look back.', title:false},
+  {at:200, dur:20, sub:'Dawn breaks over the Hollow.', title:false},
+  {at:220, dur:10, sub:'Some stories never end.', title:true},
+];
+
+function updateScene(time){
+  // camera path
+  const u = time/TOTAL;
+  // default slow push
+  let cx=0, cy=1.6, cz=8 - u*6;
+  let lookX=0, lookY=1.4, lookZ=-10;
+  let fogD=0.035;
+  let exposure=0.9;
+  flicker.intensity=0;
+
+  if(time<8){
+    // title shot
+    cx=0;cy=2.2;cz=6; lookX=0;lookY=1.6;lookZ=-5;
+  } else if(time<30){
+    cx=0;cy=1.6;cz=8 - (time-8)*0.15; lookX=0;lookY=1.4;lookZ=-18;
+  } else if(time<55){
+    cx=0;cy=1.6;cz=-2 - (time-30)*0.05; lookX=0;lookY=1.4;lookZ=-18;
+  } else if(time<75){
+    cx=0;cy=1.6;cz=-4; lookX=0;lookY=1.4;lookZ=-18;
+  } else if(time<100){
+    // inside house: flicker
+    cx=0;cy=1.6;cz=-14; lookX=0;lookY=1.2;lookZ=-18;
+    flicker.intensity = (Math.sin(time*12)>0.3)? 1.5 : 0.1;
+    flicker.position.set(0,2.5,-16);
+    fogD=0.06;
+  } else if(time<125){
+    // doll reveal
+    doll.visible=true;
+    doll.position.set(0,0,-16);
+    doll.rotation.y = Math.sin(time*0.5)*0.3;
+    cx=0;cy=1.5;cz=-13; lookX=0;lookY=1.2;lookZ=-16;
+    flicker.intensity=0.4;
+    fogD=0.08;
+  } else if(time<145){
+    // close up doll
+    doll.rotation.y += 0.02;
+    cx=0;cy=1.3;cz=-15; lookX=0;lookY=1.2;lookZ=-16;
+    flicker.intensity= (Math.random()>0.7)?2:0.2;
+  } else if(time<175){
+    // chase: camera pulls back fast
+    const u2=(time-145)/30;
+    cx=Math.sin(time*4)*0.6; cy=1.6; cz=-14 + u2*10;
+    lookX=Math.sin(time*4)*0.3; lookY=1.4; lookZ=-20;
+    fogD=0.12;
+    if(Math.floor(time*2)%2===0) heartbeat();
+  } else if(time<200){
+    // escape
+    const u3=(time-175)/25;
+    cx=0;cy=1.6;cz=6 - u3*4;
+    lookX=0;lookY=1.4;lookZ=-10;
+    fogD=0.04;
+    exposure=1.1;
+  } else {
+    // dawn title
+    cx=0;cy=3;cz=10; lookX=0;lookY=1;lookZ=-5;
+    fogD=0.02;
+    moon.intensity=1.2;
+    ambient.intensity=0.6;
+    scene.fog.color.setHex(0xffd8a8);
+  }
+
+  camera.position.set(cx,cy,cz);
+  camera.lookAt(lookX,lookY,lookZ);
+  scene.fog.density=fogD;
+  renderer.toneMappingExposure=exposure;
+
+  // moon flicker subtle
+  moon.intensity = 0.6 + Math.sin(time*0.7)*0.1;
+
+  // ground subtle
+  particles.rotation.y = time*0.05;
+
+  // subtitle
+  let curSub='';
+  for(const s of scenes){ if(time>=s.at && time<s.at+s.dur){ curSub=s.sub; if(s.title) setTitle(true); else setTitle(false); } }
+  if(time>=220) setTitle(true);
+  if(time<8) setTitle(true); else if(time<220) setTitle(false);
+  setSub(curSub);
+
+  prog.style.width = (time/TOTAL*100)+'%';
+}
+
+function loop(now){
+  const dt=(now-last)/1000; last=now;
+  if(started){ t=Math.min(t+dt,TOTAL); }
+  updateScene(t);
+  renderer.render(scene,camera);
+  requestAnimationFrame(loop);
+}
+
+let recorder=null, chunks=[];
+function startRecord(){
+  const stream=canvas.captureStream(30);
+  recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp9'});
+  chunks=[];
+  recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+  recorder.onstop=()=>{
+    const blob=new Blob(chunks,{type:'video/webm'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a'); a.href=url; a.download='horror-story.webm'; a.click();
+  };
+  recorder.start();
+}
+skipBtn.addEventListener('click',()=>{
+  if(!started){ started=true; initAudio(); startRecord(); skipBtn.textContent='Skip to end'; }
+  else { t=TOTAL; }
+});
+// auto start on first interaction
+window.addEventListener('click',()=>{ if(!started){started=true;initAudio();skipBtn.textContent='Skip';}}, {once:true});
+requestAnimationFrame(loop);
+
+// auto-start after 1.5s if no click
+setTimeout(()=>{ if(!started){ started=true; initAudio(); skipBtn.textContent='Skip'; } },1500);
+</script>
+</body>
+</html>
